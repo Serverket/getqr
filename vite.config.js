@@ -8,7 +8,8 @@ export default defineConfig({
     tailwindcss(),
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt',
+      injectRegister: false,
       includeAssets: ['getqr-logo.svg', 'getqr-logo-maskable.svg', 'robots.txt'],
       manifest: {
         id: '/',
@@ -107,12 +108,14 @@ export default defineConfig({
         ],
       },
       workbox: {
+        cleanupOutdatedCaches: true,
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api\//],
+        navigateFallbackDenylist: [/^\/api\//, /^\/release-info\.json$/, /^\/releases\.json$/],
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff2}'],
+        globIgnores: ['release-info.json', 'releases.json', 'cover.png'],
       },
       devOptions: {
-        enabled: true,
+        enabled: false,
       },
     }),
   ],

@@ -5,6 +5,43 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [2.3.0] — 2026-12-06
+
+### Added
+
+#### Full-Bleed Background Image QR Codes (3×3 Sub-Pixel Engine)
+- **`src/qrBackgroundEngine.js`** — zero-dependency, 100% client-side ISO/IEC 18004 QR encoder (Byte mode, Error Correction Level H, Versions 1–25) paired with a 3×3 sub-pixel center-anchor renderer inspired by Visual Codes / `visual-qrcode` / QArt.
+- **5 background blending modes**:
+  - **Classic** — full-bleed photo with centered circular dots (default 35% module width) and 100% solid Finder, Timing, Alignment, and Format patterns.
+  - **Pixel 3×3** — crisp square `[1,1]` center sub-pixels and sharp square structural anchors.
+  - **Adaptive** — samples underlying photo luminance per module, keeping matching dots subtle and reinforcing clashing cells automatically.
+  - **Halo** — adds a translucent polarity-matched tile behind each center dot for maximum print and low-light reliability.
+  - **Duotone** — harmonizes busy photos into the active Dark/Light color palette beneath the 3×3 dot grid.
+- **`src/BackgroundPanel.jsx`** — KISS right-column background uploader and controls:
+  - Drag-and-drop / click upload with automatic client-side image optimization (max 1400px) for smooth 60fps rendering and lightweight IndexedDB storage.
+  - Quick mode pills + 3 core sliders (**Zoom**, **Dot Size**, **Image Blend**).
+  - Collapsible **Fine-tune** drawer for **Pan X/Y**, **Brightness**, **Contrast**, **Quiet Zone**, **Protect timing & alignment**, **Rounded finders**, and optional **Custom colors** (Dark / Light / Frame).
+  - Direct **drag-to-pan** on the live QR preview canvas (desktop pointer & mobile touch).
+- **Full Pipeline & Feature Harmony (Zero Caveats)**:
+  - Works seamlessly with **all existing GetQR features**: Invert (`isNegative`, including swapping custom colors), all 4 **Gradient presets** applied to dark modules & finders, **Rounded corners**, **Center Logo overlay** (drawn on top with a clean contrast backing pad within EC Level H 30% recovery), and the **Style cycle button** (cycles background modes when a background image is active).
+  - Full export support across **PNG (200 / 500 / 1000px)**, **Vector SVG** (embedded rasterized background layer + crisp vector modules/finders/logo + `<clipPath>`), **Copy to Clipboard**, **Web Share API**, and **Telegram WebApp**.
+  - Automatically upgrades default `200px` resolution to `1000px` on background upload so exported photo QR codes remain crisp and scannable.
+- **Segmented Media Panel (`Logo` | `Background`)** — unified right-column switcher with active-indicator dots across vCard, Text, and URL tabs, keeping the layout clean and uncluttered.
+- **IndexedDB Persistence** — per-tab auto-save, Continue, and Discard now persist and restore background image & settings alongside form fields and logo.
+- **Full i18n Coverage** — 34 new translation keys added across all 5 languages (`en`, `es`, `pt`, `it`, `zh`).
+
+#### PWA Upgrade & Release Automation
+- **Service Worker (`registerType: 'prompt'`)** — switched `vite-plugin-pwa` to `'prompt'` with `injectRegister: false` (single registration path via `useRegisterSW`), `workbox-window` installed, `cleanupOutdatedCaches: true`, `release-info.json` / `releases.json` excluded from precache & navigation fallback, and `devOptions.enabled: false` (test SW via `bun run preview`).
+- **Update Banner (`src/UpdateBanner.jsx`)** — notifies users when a new Service Worker is available, fetches live `/release-info.json` (`cache: 'no-store'`) to show version + release note, includes deduplicated 60-minute update polling in `onRegisteredSW`, and is translated in all 5 languages.
+- **Hardened Smart Install Banner (`src/lib/pwaDismiss.js`, `src/hooks/usePwaInstall.js`, `src/InstallBanner.jsx`)** — shared module-level store (`useSyncExternalStore`), single-use `beforeinstallprompt` release with `try/catch` fallback, `appinstalled` permanent dismiss, iPadOS (`MacIntel` + touch) detection, `standalone` + `minimal-ui` suppression, 30-second engagement delay, `try/catch`-safe 7-day snooze vs. permanent dismiss policy, and safe-area bottom insets across all fixed banners.
+- **Release Script (`scripts/release.js`)** — `bun run release <x.y.z> --note "..." [--force] [--push]` validates Git & tags, bumps `package.json` / `index.html` / `README.md`, writes `public/release-info.json` & `public/releases.json` before build, runs fail-fast `bun run build`, and creates the commit and SemVer tag via `execFileSync`.
+
+### Changed
+- Unified the duplicated QR preview + customization + actions markup across vCard, Text, and URL tabs into a shared render helper in `src/App.jsx`, preventing unnecessary component remounts while adjusting sliders.
+- Updated `index.html` metadata and JSON-LD structured data (`softwareVersion: 2.3.0`).
+
+---
+
 ## [2.2.0] — 2026-04-04
 
 ### Added

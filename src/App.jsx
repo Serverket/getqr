@@ -7,6 +7,15 @@ import translations from './translations.json';
 import useFormPersistence from './useFormPersistence';
 import QRScanner from './QRScanner.jsx';
 import InstallBanner from './InstallBanner.jsx';
+import UpdateBanner from './UpdateBanner.jsx';
+import BackgroundPanel from './BackgroundPanel.jsx';
+import {
+  BG_MODES,
+  DEFAULT_BG_SETTINGS,
+  loadImageFromDataUrl,
+  renderBackgroundQRCanvas,
+  generateBackgroundQRSVG,
+} from './qrBackgroundEngine';
 
 const QR_STYLES = [
   { id: 'square',         labelKey: 'styleSquare' },
@@ -44,13 +53,87 @@ const StyleDotIcon = ({ style }) => {
   );
 };
 
-const QRImage = ({ rawData, qrRounded, qrGradient, isNegative, logoData, qrStyle }) => {
+const QRImage = ({
+  rawData,
+  qrRounded,
+  qrGradient,
+  isNegative,
+  logoData,
+  qrStyle,
+  bgData,
+  bgSettings,
+  onPanChange,
+  panHint,
+}) => {
   const containerRef = useRef(null);
+  const bgCanvasRef = useRef(null);
+  const dragRef = useRef(null);
+  const [loadedBgImg, setLoadedBgImg] = useState(null);
+  const [loadedLogoImg, setLoadedLogoImg] = useState(null);
+  const [bgFallback, setBgFallback] = useState(false);
+
   const dotType = (!qrStyle || qrStyle === 'square') ? 'square' : qrStyle;
   const clipStyle = qrRounded ? { clipPath: 'inset(0 round 1rem)', overflow: 'hidden' } : undefined;
+  const useBgMode = Boolean(bgData && loadedBgImg && !bgFallback);
 
   useEffect(() => {
-    if (!containerRef.current || !rawData) return;
+    if (!bgData) {
+      setLoadedBgImg(null);
+      setBgFallback(false);
+      return;
+    }
+    let cancelled = false;
+    loadImageFromDataUrl(bgData)
+      .then((img) => {
+        if (!cancelled) {
+          setLoadedBgImg(img);
+          setBgFallback(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setLoadedBgImg(null);
+      });
+    return () => { cancelled = true; };
+  }, [bgData]);
+
+  useEffect(() => {
+    if (!logoData) {
+      setLoadedLogoImg(null);
+      return;
+    }
+    let cancelled = false;
+    loadImageFromDataUrl(logoData)
+      .then((img) => {
+        if (!cancelled) setLoadedLogoImg(img);
+      })
+      .catch(() => {
+        if (!cancelled) setLoadedLogoImg(null);
+      });
+    return () => { cancelled = true; };
+  }, [logoData]);
+
+  useEffect(() => {
+    if (!useBgMode || !bgCanvasRef.current || !rawData) return;
+    try {
+      const gradientStops = qrGradient
+        ? (GRADIENT_PRESETS.find((p) => p.id === qrGradient)?.stops ?? null)
+        : null;
+      renderBackgroundQRCanvas(bgCanvasRef.current, {
+        rawData,
+        bgImage: loadedBgImg,
+        settings: bgSettings,
+        isNegative,
+        qrRounded,
+        gradientStops,
+        logoImage: loadedLogoImg,
+      });
+    } catch {
+      setBgFallback(true);
+    }
+  }, [useBgMode, rawData, loadedBgImg, loadedLogoImg, bgSettings, isNegative, qrRounded, qrGradient]);
+
+  useEffect(() => {
+    if (useBgMode || !containerRef.current || !rawData) return;
     containerRef.current.innerHTML = '';
     const qrCode = new QRCodeStyling({
       width: 192, height: 192, type: 'canvas',
@@ -60,26 +143,73 @@ const QRImage = ({ rawData, qrRounded, qrGradient, isNegative, logoData, qrStyle
       qrOptions: { errorCorrectionLevel: 'H' },
     });
     qrCode.append(containerRef.current);
-  }, [rawData, dotType, isNegative]);
+  }, [useBgMode, rawData, dotType, isNegative]);
+
+  const handlePointerDown = (e) => {
+    if (!useBgMode || !onPanChange) return;
+    dragRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      panX: bgSettings.panX,
+      panY: bgSettings.panY,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handlePointerMove = (e) => {
+    if (!dragRef.current || !onPanChange) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const dxPct = ((e.clientX - dragRef.current.x) / rect.width) * 200;
+    const dyPct = ((e.clientY - dragRef.current.y) / rect.height) * 200;
+    const nextX = Math.max(-100, Math.min(100, Math.round(dragRef.current.panX + dxPct)));
+    const nextY = Math.max(-100, Math.min(100, Math.round(dragRef.current.panY + dyPct)));
+    onPanChange(nextX, nextY);
+  };
+
+  const handlePointerEnd = () => {
+    dragRef.current = null;
+  };
 
   return (
-    <div className={`relative mx-auto w-48 h-48${qrRounded ? ' bg-gray-100 dark:bg-gray-800' : ''}`}>
-      <div ref={containerRef} className="w-full h-full" style={clipStyle} />
-      {qrGradient && (
-        <div
-          className="absolute inset-0"
-          style={{
-            background: GRADIENT_PRESETS.find(p => p.id === qrGradient)?.css,
-            mixBlendMode: isNegative ? 'darken' : 'lighten',
-            pointerEvents: 'none',
-            ...(qrRounded ? { clipPath: 'inset(0 round 1rem)' } : {}),
-          }}
-        />
-      )}
-      {logoData && (
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" style={{ zIndex: 10 }}>
-          <img src={logoData} alt="Logo" className="object-contain w-12 h-12" />
-        </div>
+    <div className="flex flex-col items-center">
+      <div className={`relative mx-auto w-48 h-48${qrRounded ? ' rounded-2xl overflow-hidden' : ''}`}>
+        {useBgMode ? (
+          <canvas
+            ref={bgCanvasRef}
+            width={384}
+            height={384}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerEnd}
+            onPointerCancel={handlePointerEnd}
+            className="w-full h-full block cursor-grab active:cursor-grabbing touch-none select-none"
+          />
+        ) : (
+          <>
+            <div ref={containerRef} className="w-full h-full" style={clipStyle} />
+            {qrGradient && (
+              <div
+                className="absolute inset-0"
+                style={{
+                  background: GRADIENT_PRESETS.find(p => p.id === qrGradient)?.css,
+                  mixBlendMode: isNegative ? 'darken' : 'lighten',
+                  pointerEvents: 'none',
+                  ...(qrRounded ? { clipPath: 'inset(0 round 1rem)' } : {}),
+                }}
+              />
+            )}
+            {logoData && (
+              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" style={{ zIndex: 10 }}>
+                <img src={logoData} alt="Logo" className="object-contain w-12 h-12" />
+              </div>
+            )}
+          </>
+        )}
+      </div>
+      {useBgMode && panHint && (
+        <p className="mt-2 text-xs text-gray-400 dark:text-gray-400 select-none">
+          {panHint}
+        </p>
       )}
     </div>
   );
@@ -139,6 +269,9 @@ const App = () => {
     return ['en', 'es', 'pt', 'it', 'zh'].includes(base) ? base : 'en';
   });
   const [logoData, setLogoData] = useState(null);
+  const [bgData, setBgData] = useState(null);
+  const [bgSettings, setBgSettings] = useState(DEFAULT_BG_SETTINGS);
+  const [mediaTab, setMediaTab] = useState('logo'); // 'logo' | 'background'
   const [isNegative, setIsNegative] = useState(false);
   const [qrGradient, setQrGradient] = useState(null);
   const [qrRounded, setQrRounded] = useState(false);
@@ -235,10 +368,14 @@ const App = () => {
     }
     clearTimeout(vCardSaveTimer.current);
     vCardSaveTimer.current = setTimeout(() => {
-      persistence.save('vcard', { form: vCardData, logo: logoData });
+      persistence.save('vcard', {
+        form: vCardData,
+        logo: logoData,
+        background: bgData ? { image: bgData, settings: bgSettings } : null,
+      });
     }, 500);
     return () => clearTimeout(vCardSaveTimer.current);
-  }, [vCardData, logoData]);
+  }, [vCardData, logoData, bgData, bgSettings]);
 
   // Auto-save text data to IndexedDB (debounced 500ms, independent timer)
   useEffect(() => {
@@ -253,10 +390,14 @@ const App = () => {
     }
     clearTimeout(textSaveTimer.current);
     textSaveTimer.current = setTimeout(() => {
-      persistence.save('text', { form: textData, logo: logoData });
+      persistence.save('text', {
+        form: textData,
+        logo: logoData,
+        background: bgData ? { image: bgData, settings: bgSettings } : null,
+      });
     }, 500);
     return () => clearTimeout(textSaveTimer.current);
-  }, [textData, logoData]);
+  }, [textData, logoData, bgData, bgSettings]);
 
   // Auto-save URL data to IndexedDB (debounced 500ms, independent timer)
   useEffect(() => {
@@ -271,10 +412,14 @@ const App = () => {
     }
     clearTimeout(urlSaveTimer.current);
     urlSaveTimer.current = setTimeout(() => {
-      persistence.save('url', { form: urlData, logo: logoData });
+      persistence.save('url', {
+        form: urlData,
+        logo: logoData,
+        background: bgData ? { image: bgData, settings: bgSettings } : null,
+      });
     }, 500);
     return () => clearTimeout(urlSaveTimer.current);
-  }, [urlData, logoData]);
+  }, [urlData, logoData, bgData, bgSettings]);
 
   // Tab switching with IndexedDB restore check (skip if already decided this session)
   const handleTabChange = async (tab) => {
@@ -293,16 +438,21 @@ const App = () => {
     const { tab, data } = pendingRestore;
     const form = data?.form ?? data;
     const logo = data?.logo ?? null;
+    const bg = data?.background ?? null;
     if (tab === 'vcard') setVCardData(form);
     else if (tab === 'text') setTextData(form);
     else if (tab === 'url') setUrlData(form);
     if (logo !== null) setLogoData(logo);
+    if (bg?.image) {
+      setBgData(bg.image);
+      setBgSettings({ ...DEFAULT_BG_SETTINGS, ...(bg.settings || {}) });
+    }
     justRestoredRef.current.add(tab);
     markDecided(tab);
     setPendingRestore(null);
   };
 
-  // Discard saved form data and sweep fields + logo clean
+  // Discard saved form data and sweep fields + logo + background clean
   const handleDiscard = () => {
     if (!pendingRestore) return;
     const { tab, data } = pendingRestore;
@@ -310,6 +460,10 @@ const App = () => {
     else if (tab === 'text') setTextData('');
     else if (tab === 'url') setUrlData('');
     if (data?.logo) setLogoData(null);
+    if (data?.background) {
+      setBgData(null);
+      setBgSettings(DEFAULT_BG_SETTINGS);
+    }
     persistence.clear(tab);
     discardedTabsRef.current.add(tab);
     markDecided(tab);
@@ -336,47 +490,65 @@ ${vCardData.position ? `TITLE:${vCardData.position}\n` : ''}${vCardData.company 
 
     if (qrResolution === 'svg') {
       try {
-        const qrCode = new QRCodeStyling({
-          width: 500, height: 500, type: 'svg',
-          data: rawData,
-          dotsOptions: { type: dotType, color: isNegative ? '#ffffff' : '#000000' },
-          backgroundOptions: { color: isNegative ? '#000000' : '#ffffff' },
-          qrOptions: { errorCorrectionLevel: 'H' },
-        });
-        const svgBlob = await qrCode.getRawData('svg');
-        let svgText = await svgBlob.text();
-        const wMatch = svgText.match(/width="(\d+)"/);
-        const hMatch = svgText.match(/height="(\d+)"/);
-        const svgW = wMatch ? parseInt(wMatch[1]) : 500;
-        const svgH = hMatch ? parseInt(hMatch[1]) : 500;
-        let inject = '';
-        if (qrGradient) {
-          const preset = GRADIENT_PRESETS.find(p => p.id === qrGradient);
-          if (preset) {
-            const blendMode = isNegative ? 'darken' : 'lighten';
-            const stops = preset.stops.map((c, i) =>
-              `<stop offset="${Math.round(i / (preset.stops.length - 1) * 100)}%" stop-color="${c}"/>`
-            ).join('');
-            inject += `<defs><linearGradient id="qrgrad" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">${stops}</linearGradient></defs>`;
-            inject += `<rect width="${svgW}" height="${svgH}" fill="url(#qrgrad)" style="mix-blend-mode:${blendMode}"/>`;
+        let svgText;
+        if (bgData) {
+          const bgImg = await loadImageFromDataUrl(bgData);
+          const gradientStops = qrGradient
+            ? (GRADIENT_PRESETS.find((p) => p.id === qrGradient)?.stops ?? null)
+            : null;
+          svgText = generateBackgroundQRSVG({
+            rawData,
+            bgImage: bgImg,
+            settings: bgSettings,
+            isNegative,
+            qrRounded,
+            gradientStops,
+            logoData,
+            size: 500,
+          });
+        } else {
+          const qrCode = new QRCodeStyling({
+            width: 500, height: 500, type: 'svg',
+            data: rawData,
+            dotsOptions: { type: dotType, color: isNegative ? '#ffffff' : '#000000' },
+            backgroundOptions: { color: isNegative ? '#000000' : '#ffffff' },
+            qrOptions: { errorCorrectionLevel: 'H' },
+          });
+          const svgBlob = await qrCode.getRawData('svg');
+          svgText = await svgBlob.text();
+          const wMatch = svgText.match(/width="(\d+)"/);
+          const hMatch = svgText.match(/height="(\d+)"/);
+          const svgW = wMatch ? parseInt(wMatch[1]) : 500;
+          const svgH = hMatch ? parseInt(hMatch[1]) : 500;
+          let inject = '';
+          if (qrGradient) {
+            const preset = GRADIENT_PRESETS.find(p => p.id === qrGradient);
+            if (preset) {
+              const blendMode = isNegative ? 'darken' : 'lighten';
+              const stops = preset.stops.map((c, i) =>
+                `<stop offset="${Math.round(i / (preset.stops.length - 1) * 100)}%" stop-color="${c}"/>`
+              ).join('');
+              inject += `<defs><linearGradient id="qrgrad" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">${stops}</linearGradient></defs>`;
+              inject += `<rect width="${svgW}" height="${svgH}" fill="url(#qrgrad)" style="mix-blend-mode:${blendMode}"/>`;
+            }
           }
-        }
-        if (logoData) {
-          const logoSize = Math.min(svgW, svgH) * 0.2;
-          const lx = (svgW - logoSize) / 2;
-          const ly = (svgH - logoSize) / 2;
-          const bgFill = isNegative ? '#000000' : '#ffffff';
-          inject += `<rect x="${lx}" y="${ly}" width="${logoSize}" height="${logoSize}" fill="${bgFill}"/>`;
-          inject += `<image x="${lx}" y="${ly}" width="${logoSize}" height="${logoSize}" href="${logoData}" preserveAspectRatio="xMidYMid meet"/>`;
-        }
-        if (qrRounded) {
-          const rx = Math.round(Math.min(svgW, svgH) * 0.1);
-          svgText = svgText.replace(
-            /(<svg\b[^>]*>)([\s\S]*)(<\/svg>)/,
-            `$1<defs><clipPath id="qrround"><rect width="${svgW}" height="${svgH}" rx="${rx}" ry="${rx}"/></clipPath></defs><g clip-path="url(#qrround)">$2${inject}</g>$3`
-          );
-        } else if (inject) {
-          svgText = svgText.replace('</svg>', inject + '</svg>');
+          if (logoData) {
+            const logoSize = Math.min(svgW, svgH) * 0.2;
+            const lx = (svgW - logoSize) / 2;
+            const ly = (svgH - logoSize) / 2;
+            const bgFill = isNegative ? '#000000' : '#ffffff';
+            inject += `<rect x="${lx}" y="${ly}" width="${logoSize}" height="${logoSize}" fill="${bgFill}"/>`;
+            inject += `<image x="${lx}" y="${ly}" width="${logoSize}" height="${logoSize}" href="${logoData}" preserveAspectRatio="xMidYMid meet"/>`;
+          }
+          if (qrRounded) {
+            const rx = Math.round(Math.min(svgW, svgH) * 0.1);
+            svgText = svgText.replace(
+              /(<svg\b[^>]*>)([\s\S]*)(<\/svg>)/,
+              `$1<defs><clipPath id="qrround"><rect width="${svgW}" height="${svgH}" rx="${rx}" ry="${rx}"/></clipPath></defs><g clip-path="url(#qrround)">$2${inject}</g>$3`
+            );
+          } else if (inject) {
+            svgText = svgText.replace('</svg>', inject + '</svg>');
+          }
         }
         const blob = new Blob([svgText], { type: 'image/svg+xml' });
         const objUrl = URL.createObjectURL(blob);
@@ -484,6 +656,33 @@ ${vCardData.position ? `TITLE:${vCardData.position}\n` : ''}${vCardData.company 
 
       const rawData = getRawQRData(data, type);
       const size = qrResolution === 'svg' ? 500 : parseInt(qrResolution);
+
+      // Full-background artistic QR pipeline (3x3 sub-pixel engine)
+      if (bgData) {
+        try {
+          const bgImg = await loadImageFromDataUrl(bgData);
+          const logoImg = logoData ? await loadImageFromDataUrl(logoData) : null;
+          const gradientStops = qrGradient
+            ? (GRADIENT_PRESETS.find((p) => p.id === qrGradient)?.stops ?? null)
+            : null;
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          renderBackgroundQRCanvas(canvas, {
+            rawData,
+            bgImage: bgImg,
+            settings: bgSettings,
+            isNegative,
+            qrRounded,
+            gradientStops,
+            logoImage: logoImg,
+          });
+          return canvas;
+        } catch (bgErr) {
+          console.warn('Background QR fallback to standard engine:', bgErr);
+        }
+      }
+
       const dotType = (!qrStyle || qrStyle === 'square') ? 'square' : qrStyle;
       const qrCode = new QRCodeStyling({
         width: size, height: size, type: 'canvas',
@@ -601,203 +800,334 @@ ${vCardData.position ? `TITLE:${vCardData.position}\n` : ''}${vCardData.company 
     }
   };
 
-  // Shared logo drop zone component (used in all tabs)
-  const LogoDropZone = () => (
+  // Translation lookup with safe English fallback
+  const t = (key) => translations[selectedLanguage]?.[key] ?? translations.en[key] ?? key;
+
+  // Background image handlers
+  const handleUploadBackground = (dataUrl) => {
+    setBgData(dataUrl);
+    setQrResolution((prev) => (prev === '200' ? '1000' : prev));
+  };
+
+  const handleRemoveBackground = () => {
+    setBgData(null);
+    setBgSettings(DEFAULT_BG_SETTINGS);
+  };
+
+  const handleResetBgSettings = () => {
+    setBgSettings(DEFAULT_BG_SETTINGS);
+  };
+
+  const handlePanChange = (panX, panY) => {
+    setBgSettings((prev) => ({ ...prev, panX, panY }));
+  };
+
+  const handleInvertToggle = () => {
+    setIsNegative((prev) => !prev);
+    if (bgSettings.customColors) {
+      setBgSettings((prev) => ({
+        ...prev,
+        darkColor: prev.lightColor,
+        lightColor: prev.darkColor,
+        frameColor: prev.darkColor,
+      }));
+    }
+  };
+
+  // Shared right-column media panel (Logo | Background segmented tabs — KISS, preserves state)
+  const renderMediaPanel = () => (
     <div className="mb-4">
-      <label className="block mb-2 text-sm font-medium text-gray-700 dark:text-gray-300">
-        {translations[selectedLanguage]['uploadLogo']}
-      </label>
-      <div
-        className="relative p-6 rounded-lg border-2 border-gray-300 border-dashed transition-colors dark:border-gray-600 hover:border-blue-500 dark:hover:border-blue-400 group"
-        onDragOver={(e) => {
-          e.preventDefault();
-          e.currentTarget.classList.add('border-blue-500');
-        }}
-        onDragLeave={(e) => {
-          e.preventDefault();
-          e.currentTarget.classList.remove('border-blue-500');
-        }}
-        onDrop={(e) => {
-          e.preventDefault();
-          e.currentTarget.classList.remove('border-blue-500');
-          const file = e.dataTransfer.files[0];
-          if (file && file.type.startsWith('image/')) {
-            const reader = new FileReader();
-            reader.onloadend = () => setLogoData(reader.result);
-            reader.readAsDataURL(file);
-          }
-        }}
-      >
-        <input
-          type="file"
-          accept="image/*"
-          onChange={(e) => {
-            const file = e.target.files[0];
-            if (file) {
-              const reader = new FileReader();
-              reader.onloadend = () => setLogoData(reader.result);
-              reader.readAsDataURL(file);
-            }
-          }}
-          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-        />
-        <div className="flex flex-col justify-center items-center space-y-2">
-          <svg
-            className="w-8 h-8 text-gray-400 transition-colors dark:text-gray-500 group-hover:text-blue-500 dark:group-hover:text-blue-400"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
-          </svg>
-          <div className="text-center">
-            <p className="text-sm text-gray-600 dark:text-gray-400">
-              <span className="font-medium text-blue-500 cursor-pointer dark:text-blue-400">
-                {translations[selectedLanguage]['clickToUpload']}
-              </span>{' '}
-              {translations[selectedLanguage]['dragDrop']}
-            </p>
-            <p className="mt-1 text-xs text-gray-500 dark:text-gray-500">
-              {translations[selectedLanguage]['supportedFormats']}
-            </p>
-          </div>
-        </div>
+      <div className="flex p-1 mb-3 bg-gray-100 rounded-xl dark:bg-gray-700/60">
+        <button
+          type="button"
+          onClick={() => setMediaTab('logo')}
+          className={`flex flex-1 items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+            mediaTab === 'logo'
+              ? 'bg-white dark:bg-gray-600 text-gray-900 dark:text-white shadow-xs'
+              : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white'
+          }`}
+        >
+          <span>{t('mediaLogoTab')}</span>
+          {logoData && <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />}
+        </button>
+        <button
+          type="button"
+          onClick={() => setMediaTab('background')}
+          className={`flex flex-1 items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+            mediaTab === 'background'
+              ? 'bg-white dark:bg-gray-600 text-gray-900 dark:text-white shadow-xs'
+              : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white'
+          }`}
+        >
+          <span>{t('mediaBackgroundTab')}</span>
+          {bgData && <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />}
+        </button>
       </div>
-      {logoData && (
-        <div className="flex justify-between items-center px-4 py-2 mt-3 bg-gray-50 rounded-lg dark:bg-gray-800">
-          <span className="text-sm text-gray-700 truncate dark:text-gray-300">
-            {translations[selectedLanguage]['uploadedLogo']}
-          </span>
-          <button
-            onClick={() => setLogoData(null)}
-            className="flex items-center text-sm font-medium text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
+
+      {mediaTab === 'logo' ? (
+        <div>
+          <div
+            className="relative p-6 rounded-lg border-2 border-gray-300 border-dashed transition-colors dark:border-gray-600 hover:border-blue-500 dark:hover:border-blue-400 group"
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.currentTarget.classList.add('border-blue-500');
+            }}
+            onDragLeave={(e) => {
+              e.preventDefault();
+              e.currentTarget.classList.remove('border-blue-500');
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              e.currentTarget.classList.remove('border-blue-500');
+              const file = e.dataTransfer.files[0];
+              if (file && file.type.startsWith('image/')) {
+                const reader = new FileReader();
+                reader.onloadend = () => setLogoData(reader.result);
+                reader.readAsDataURL(file);
+              }
+            }}
           >
-            <svg
-              className="mr-1 w-4 h-4"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-            </svg>
-            {translations[selectedLanguage]['removeLogo']}
-          </button>
+            <input
+              type="file"
+              accept="image/*"
+              onChange={(e) => {
+                const file = e.target.files[0];
+                if (file) {
+                  const reader = new FileReader();
+                  reader.onloadend = () => setLogoData(reader.result);
+                  reader.readAsDataURL(file);
+                }
+                e.target.value = '';
+              }}
+              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+            />
+            <div className="flex flex-col justify-center items-center space-y-2">
+              <svg
+                className="w-8 h-8 text-gray-400 transition-colors dark:text-gray-500 group-hover:text-blue-500 dark:group-hover:text-blue-400"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+              </svg>
+              <div className="text-center">
+                <p className="text-sm text-gray-600 dark:text-gray-400">
+                  <span className="font-medium text-blue-500 cursor-pointer dark:text-blue-400">
+                    {t('clickToUpload')}
+                  </span>{' '}
+                  {t('dragDrop')}
+                </p>
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-500">
+                  {t('supportedFormats')}
+                </p>
+              </div>
+            </div>
+          </div>
+          {logoData && (
+            <div className="flex justify-between items-center px-3 py-2 mt-3 bg-gray-50 rounded-lg border border-gray-200 dark:bg-gray-700/60 dark:border-gray-600">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <img src={logoData} alt="Logo" className="w-8 h-8 object-contain rounded bg-white dark:bg-gray-800 p-0.5 shrink-0" />
+                <span className="text-xs font-medium text-gray-700 truncate dark:text-gray-200">
+                  {t('uploadedLogo')}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLogoData(null)}
+                className="flex items-center text-xs font-medium text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300 shrink-0"
+              >
+                <svg
+                  className="mr-0.5 w-3.5 h-3.5"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                </svg>
+                {t('removeLogo')}
+              </button>
+            </div>
+          )}
         </div>
+      ) : (
+        <BackgroundPanel
+          t={t}
+          bgData={bgData}
+          bgSettings={bgSettings}
+          isNegative={isNegative}
+          onUploadBackground={handleUploadBackground}
+          onRemoveBackground={handleRemoveBackground}
+          onUpdateSettings={setBgSettings}
+          onResetSettings={handleResetBgSettings}
+        />
       )}
     </div>
   );
 
-  const QRActions = ({ data, type, filename }) => (
+  const renderQRActions = (data, type, filename) => (
     <div className="flex gap-3">
       <button
         onClick={() => copyQR(data, type)}
         className="flex flex-1 justify-center items-center px-4 py-3 font-medium text-gray-700 bg-white rounded-lg border border-gray-300 transition-colors dark:bg-gray-700 dark:text-gray-200 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600"
       >
-        {copied ? translations[selectedLanguage]['copied'] : translations[selectedLanguage]['copyQR']}
+        {copied ? t('copied') : t('copyQR')}
       </button>
       {navigator.share && (
         <button
           onClick={() => shareQR(data, type)}
           className="flex flex-1 justify-center items-center px-4 py-3 font-medium text-violet-700 bg-violet-50 rounded-lg border border-violet-200 transition-colors dark:bg-violet-900/30 dark:text-violet-300 dark:border-violet-700 hover:bg-violet-100 dark:hover:bg-violet-800/40"
         >
-          {translations[selectedLanguage]['shareQR']}
+          {t('shareQR')}
         </button>
       )}
       <button
         onClick={() => downloadQR(data, type, filename)}
         className="flex-1 px-4 py-3 font-medium text-white bg-blue-500 rounded-lg transition-colors hover:bg-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
       >
-        {translations[selectedLanguage]['saveToPhotos']}
+        {t('saveToPhotos')}
       </button>
     </div>
   );
 
-  // Cycle through QR dot styles: square → dots → rounded → extra-rounded → classy → classy-rounded → square
+  // Cycle through QR dot styles (or background blend modes when a background image is active)
   const cycleStyle = () => {
+    if (bgData) {
+      const ids = BG_MODES.map((m) => m.id);
+      const next = ids[(ids.indexOf(bgSettings.mode) + 1) % ids.length];
+      setBgSettings((prev) => ({ ...prev, mode: next }));
+      return;
+    }
     const ids = QR_STYLES.map(s => s.id);
     const next = ids[(ids.indexOf(qrStyle) + 1) % ids.length];
     setQrStyle(next);
   };
 
-  // Shared resolution + invert selector
-  const ResolutionSelector = () => (
-    <div className="mb-4 space-y-3">
-      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">{translations[selectedLanguage]['selectResolution']}</label>
-      <div className="flex gap-2 items-center">
-        <select
-          value={qrResolution}
-          onChange={(e) => setQrResolution(e.target.value)}
-          className="flex-1 px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
-        >
-          <optgroup label="PNG">
-            <option value="200">200px</option>
-            <option value="500">500px</option>
-            <option value="1000">1000px</option>
-          </optgroup>
-          <optgroup label="Vector">
-            <option value="svg">SVG</option>
-          </optgroup>
-        </select>
-        {((activeTab === 'vcard' && vCardData.firstName && vCardData.lastName) ||
-          (activeTab === 'text' && textData) ||
-          (activeTab === 'url' && urlData)) && (
-          <div className="flex items-center ml-2">
-            <div className="relative">
-              <MiniQRPreview
-                data={activeTab === 'vcard' ? decodeURIComponent(generateVCard()) : activeTab === 'text' ? textData : urlData}
-                dotType={(!qrStyle || qrStyle === 'square') ? 'square' : qrStyle}
-                isNegative={isNegative}
-              />
-              <span
-                className="flex absolute inset-0 justify-center items-center text-3xl cursor-pointer"
-                onClick={() => setIsNegative(prev => !prev)}
-                title={translations[selectedLanguage]['invertColor']}
-              >
-                {isNegative ? '⚫' : '⚪'}
-              </span>
+  // Shared resolution + invert + gradient + style controls
+  const renderResolutionSelector = () => {
+    const styleButtonActive = bgData ? bgSettings.mode !== 'classic' : qrStyle !== 'square';
+    const styleButtonIcon = bgData
+      ? (bgSettings.mode === 'pixel' ? 'square' : 'dots')
+      : qrStyle;
+    const styleButtonTitle = bgData
+      ? `${t('qrStyleLabel')}: ${t(BG_MODES.find((m) => m.id === bgSettings.mode)?.labelKey)}`
+      : `${t('qrStyleLabel')}: ${t(QR_STYLES.find((s) => s.id === qrStyle)?.labelKey)}`;
+
+    return (
+      <div className="mb-4 space-y-3">
+        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">{t('selectResolution')}</label>
+        <div className="flex gap-2 items-center">
+          <select
+            value={qrResolution}
+            onChange={(e) => setQrResolution(e.target.value)}
+            className="flex-1 px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+          >
+            <optgroup label="PNG">
+              <option value="200">200px</option>
+              <option value="500">500px</option>
+              <option value="1000">1000px</option>
+            </optgroup>
+            <optgroup label="Vector">
+              <option value="svg">SVG</option>
+            </optgroup>
+          </select>
+          {((activeTab === 'vcard' && vCardData.firstName && vCardData.lastName) ||
+            (activeTab === 'text' && textData) ||
+            (activeTab === 'url' && urlData)) && (
+            <div className="flex items-center ml-2">
+              <div className="relative">
+                <MiniQRPreview
+                  data={activeTab === 'vcard' ? decodeURIComponent(generateVCard()) : activeTab === 'text' ? textData : urlData}
+                  dotType={(!qrStyle || qrStyle === 'square') ? 'square' : qrStyle}
+                  isNegative={isNegative}
+                />
+                <span
+                  className="flex absolute inset-0 justify-center items-center text-3xl cursor-pointer"
+                  onClick={handleInvertToggle}
+                  title={t('invertColor')}
+                >
+                  {isNegative ? '⚫' : '⚪'}
+                </span>
+              </div>
             </div>
-          </div>
-        )}
-      </div>
-      <div className="flex items-center justify-between gap-4">
-        {/* Color group */}
-        <div className="flex items-center gap-1.5">
-          <button
-            onClick={() => setQrGradient(null)}
-            className={`w-7 h-7 rounded border-2 transition-all bg-white dark:bg-gray-800 ${!qrGradient ? 'border-blue-500 shadow-sm scale-110' : 'border-gray-300 dark:border-gray-600'}`}
-            title={translations[selectedLanguage]['noGradient']}
-          />
-          {GRADIENT_PRESETS.map(preset => (
+          )}
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          {/* Color group */}
+          <div className="flex items-center gap-1.5">
             <button
-              key={preset.id}
-              onClick={() => setQrGradient(qrGradient === preset.id ? null : preset.id)}
-              className={`w-7 h-7 rounded border-2 transition-all ${qrGradient === preset.id ? 'border-blue-500 scale-110 shadow-sm' : 'border-gray-300 dark:border-gray-600'}`}
-              style={{ background: preset.css }}
-              title={translations[selectedLanguage][preset.labelKey]}
+              type="button"
+              onClick={() => setQrGradient(null)}
+              className={`w-7 h-7 rounded border-2 transition-all bg-white dark:bg-gray-800 ${!qrGradient ? 'border-blue-500 shadow-sm scale-110' : 'border-gray-300 dark:border-gray-600'}`}
+              title={t('noGradient')}
             />
-          ))}
+            {GRADIENT_PRESETS.map(preset => (
+              <button
+                type="button"
+                key={preset.id}
+                onClick={() => setQrGradient(qrGradient === preset.id ? null : preset.id)}
+                className={`w-7 h-7 rounded border-2 transition-all ${qrGradient === preset.id ? 'border-blue-500 scale-110 shadow-sm' : 'border-gray-300 dark:border-gray-600'}`}
+                style={{ background: preset.css }}
+                title={t(preset.labelKey)}
+              />
+            ))}
+          </div>
+
+          {/* Style & border group */}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setQrRounded(prev => !prev)}
+              className={`w-7 h-7 flex items-center justify-center rounded border-2 transition-all ${qrRounded ? 'bg-blue-50 border-blue-500 shadow-sm scale-110 dark:bg-blue-900/30' : 'bg-white border-gray-300 dark:border-gray-600 dark:bg-gray-800'}`}
+              title={t('roundedCorners')}
+            >
+              <div className={`w-3 h-3 border-2 transition-all ${qrRounded ? 'rounded border-blue-500' : 'border-gray-400 dark:border-gray-500'}`} />
+            </button>
+            <button
+              type="button"
+              onClick={cycleStyle}
+              className={`w-7 h-7 flex items-center justify-center rounded border-2 transition-all ${styleButtonActive ? 'bg-blue-50 border-blue-500 shadow-sm scale-110 dark:bg-blue-900/30' : 'bg-white border-gray-300 dark:border-gray-600 dark:bg-gray-800'}`}
+              title={styleButtonTitle}
+            >
+              <span className={styleButtonActive ? 'text-blue-500' : 'text-gray-400 dark:text-gray-500'}>
+                <StyleDotIcon style={styleButtonIcon} />
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // Unified QR preview + customization + actions block shared by vCard, Text, and URL tabs
+  const renderQRSection = (rawData, data, type, filename) => (
+    <div className="mt-8 space-y-6">
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+        {/* Left Column */}
+        <div className="space-y-6">
+          <div className="p-6 bg-white rounded-lg border border-gray-300 shadow-xs dark:border-gray-600 dark:bg-gray-700">
+            <QRImage
+              rawData={rawData}
+              qrRounded={qrRounded}
+              qrGradient={qrGradient}
+              isNegative={isNegative}
+              logoData={logoData}
+              qrStyle={qrStyle}
+              bgData={bgData}
+              bgSettings={bgSettings}
+              onPanChange={handlePanChange}
+              panHint={t('bgDragToPan')}
+            />
+          </div>
+          {renderResolutionSelector()}
         </div>
 
-        {/* Style & border group */}
-        <div className="flex items-center gap-1.5">
-          <button
-            onClick={() => setQrRounded(prev => !prev)}
-            className={`w-7 h-7 flex items-center justify-center rounded border-2 transition-all ${qrRounded ? 'bg-blue-50 border-blue-500 shadow-sm scale-110 dark:bg-blue-900/30' : 'bg-white border-gray-300 dark:border-gray-600 dark:bg-gray-800'}`}
-            title={translations[selectedLanguage]['roundedCorners']}
-          >
-            <div className={`w-3 h-3 border-2 transition-all ${qrRounded ? 'rounded border-blue-500' : 'border-gray-400 dark:border-gray-500'}`} />
-          </button>
-          <button
-            onClick={cycleStyle}
-            className={`w-7 h-7 flex items-center justify-center rounded border-2 transition-all ${qrStyle !== 'square' ? 'bg-blue-50 border-blue-500 shadow-sm scale-110 dark:bg-blue-900/30' : 'bg-white border-gray-300 dark:border-gray-600 dark:bg-gray-800'}`}
-            title={`${translations[selectedLanguage]['qrStyleLabel']}: ${translations[selectedLanguage][QR_STYLES.find(s => s.id === qrStyle)?.labelKey]}`}
-          >
-            <span className={qrStyle !== 'square' ? 'text-blue-500' : 'text-gray-400 dark:text-gray-500'}>
-              <StyleDotIcon style={qrStyle} />
-            </span>
-          </button>
+        {/* Right Column */}
+        <div className="space-y-6">
+          {renderMediaPanel()}
         </div>
       </div>
+
+      {renderQRActions(data, type, filename)}
     </div>
   );
 
@@ -983,26 +1313,8 @@ ${vCardData.position ? `TITLE:${vCardData.position}\n` : ''}${vCardData.company 
               </div>
 
               {/* QR Preview and Download */}
-              {vCardData.firstName && vCardData.lastName && (
-                <div className="mt-8 space-y-6">
-                  <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-                    {/* Left Column */}
-                    <div className="space-y-6">
-                      <div className="p-6 bg-white rounded-lg border border-gray-300 shadow-xs dark:border-gray-600 dark:bg-gray-700">
-                        <QRImage rawData={decodeURIComponent(generateVCard())} qrRounded={qrRounded} qrGradient={qrGradient} isNegative={isNegative} logoData={logoData} qrStyle={qrStyle} />
-                      </div>
-                      <ResolutionSelector />
-                    </div>
-
-                    {/* Right Column */}
-                    <div className="space-y-6">
-                      <LogoDropZone />
-                    </div>
-                  </div>
-
-                  <QRActions data={vCardData} type="vcard" filename="contact" />
-                </div>
-              )}
+              {vCardData.firstName && vCardData.lastName &&
+                renderQRSection(decodeURIComponent(generateVCard()), vCardData, 'vcard', 'contact')}
             </div>
           )}
 
@@ -1019,26 +1331,7 @@ ${vCardData.position ? `TITLE:${vCardData.position}\n` : ''}${vCardData.company 
                 />
               </div>
 
-              {textData && (
-                <div className="mt-8 space-y-6">
-                  <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-                    {/* Left Column */}
-                    <div className="space-y-6">
-                      <div className="p-6 bg-white rounded-lg border border-gray-300 shadow-xs dark:border-gray-600 dark:bg-gray-700">
-                        <QRImage rawData={textData} qrRounded={qrRounded} qrGradient={qrGradient} isNegative={isNegative} logoData={logoData} qrStyle={qrStyle} />
-                      </div>
-                      <ResolutionSelector />
-                    </div>
-
-                    {/* Right Column */}
-                    <div className="space-y-6">
-                      <LogoDropZone />
-                    </div>
-                  </div>
-
-                  <QRActions data={textData} type="text" filename="text-qr" />
-                </div>
-              )}
+              {textData && renderQRSection(textData, textData, 'text', 'text-qr')}
             </div>
           )}
 
@@ -1059,26 +1352,7 @@ ${vCardData.position ? `TITLE:${vCardData.position}\n` : ''}${vCardData.company 
                 />
               </div>
 
-              {urlData && (
-                <div className="mt-8 space-y-6">
-                  <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-                    {/* Left Column */}
-                    <div className="space-y-6">
-                      <div className="p-6 bg-white rounded-lg border border-gray-300 shadow-xs dark:border-gray-600 dark:bg-gray-700">
-                        <QRImage rawData={urlData} qrRounded={qrRounded} qrGradient={qrGradient} isNegative={isNegative} logoData={logoData} qrStyle={qrStyle} />
-                      </div>
-                      <ResolutionSelector />
-                    </div>
-
-                    {/* Right Column */}
-                    <div className="space-y-6">
-                      <LogoDropZone />
-                    </div>
-                  </div>
-
-                  <QRActions data={urlData} type="url" filename="url-qr" />
-                </div>
-              )}
+              {urlData && renderQRSection(urlData, urlData, 'url', 'url-qr')}
             </div>
           )}
         </div>
@@ -1108,7 +1382,7 @@ ${vCardData.position ? `TITLE:${vCardData.position}\n` : ''}${vCardData.company 
 
       {/* Privacy banner */}
       {!privacyAccepted && (
-        <div className="fixed bottom-0 left-0 right-0 z-50 flex items-center justify-between gap-4 px-5 py-2.5 bg-white/70 dark:bg-gray-900/70 backdrop-blur-md border-t border-gray-200/80 dark:border-white/10">
+        <div className="fixed bottom-0 left-0 right-0 z-50 flex items-center justify-between gap-4 px-5 pt-2.5 safe-bottom-compact bg-white/70 dark:bg-gray-900/70 backdrop-blur-md border-t border-gray-200/80 dark:border-white/10">
           <p className="text-xs text-gray-400 dark:text-gray-500">
             {translations[selectedLanguage]?.privacyBannerText ?? 'We do not track you.'}{' '}
             <button
@@ -1127,8 +1401,9 @@ ${vCardData.position ? `TITLE:${vCardData.position}\n` : ''}${vCardData.company 
         </div>
       )}
 
-      {/* PWA install banner */}
+      {/* PWA install & update banners */}
       <InstallBanner language={selectedLanguage} />
+      <UpdateBanner language={selectedLanguage} />
 
     </motion.div>
   );

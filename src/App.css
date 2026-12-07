@@ -25,6 +25,14 @@ html, body {
   padding-bottom: max(2rem, env(safe-area-inset-bottom));
 }
 
+.safe-bottom {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+.safe-bottom-compact {
+  padding-bottom: max(0.625rem, env(safe-area-inset-bottom));
+}
+
 @keyframes scanSweep {
   0%, 100% { top: 0%; }
   50% { top: 100%; }
