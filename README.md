@@ -1,7 +1,7 @@
 <div id="header" align="center">
 <img src="./public/getqr-logo.svg" alt="GetQR Logo" title="GetQR Logo" width="120">
 
-# GetQR &middot; ![Release Status](https://img.shields.io/badge/release-v2.3.1-brightgreen) [![npm version](https://img.shields.io/npm/v/react.svg?style=flat)](https://www.npmjs.com/package/react) ![Bun](https://img.shields.io/badge/Bun-%23000000.svg?style=flat&logo=bun&logoColor=white) [![GitHub license](https://img.shields.io/badge/license-MIT-lightgrey.svg)](LICENSE)
+# GetQR &middot; ![Release Status](https://img.shields.io/badge/release-v2.3.2-brightgreen) [![npm version](https://img.shields.io/npm/v/react.svg?style=flat)](https://www.npmjs.com/package/react) ![Bun](https://img.shields.io/badge/Bun-%23000000.svg?style=flat&logo=bun&logoColor=white) [![GitHub license](https://img.shields.io/badge/license-MIT-lightgrey.svg)](LICENSE)
 A simple and powerful QR code generator crafted with React 19, Tailwind CSS v4, and Framer Motion.
 
 <img src="./public/cover.png" alt="Cover" title="GetQR">
