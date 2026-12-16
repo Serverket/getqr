@@ -5,6 +5,7 @@ import { AnimatePresence } from 'framer-motion';
 import App from './App.jsx';
 import Preloader from './Preloader.jsx';
 import PrivacyPage from './PrivacyPage.jsx';
+import { Analytics } from '@vercel/analytics/react'
 
 // Read dark mode from localStorage before first render to avoid flash
 const storedIsDark = (() => {
@@ -58,6 +59,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <BrowserRouter>
       <Shell />
+      <Analytics />
     </BrowserRouter>
   </React.StrictMode>,
 );
